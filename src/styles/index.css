@@ -1,0 +1,163 @@
+@import 'tailwindcss/base';
+@import 'tailwindcss/components';
+@import 'tailwindcss/utilities';
+
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Inter', system-ui, sans-serif;
+  background-color: #0b0b12;
+  color: #e2e8f0;
+  overflow: hidden;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #1e1e2e;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #4b5563;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #6b7280;
+}
+
+/* Canvas styles */
+.canvas-container {
+  background-image: 
+    linear-gradient(45deg, #1e1e2e 25%, transparent 25%),
+    linear-gradient(-45deg, #1e1e2e 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1e1e2e 75%),
+    linear-gradient(-45deg, transparent 75%, #1e1e2e 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+  background-color: #181825;
+}
+
+/* Fabric.js canvas override */
+.canvas-container canvas {
+  box-shadow: 0 0 50px rgba(0, 0, 0, 0.5);
+}
+
+/* Selection outline */
+.selected-element {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* Drag and drop */
+.dragging {
+  opacity: 0.5;
+}
+
+/* Animations */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.2s ease-out;
+}
+
+/* Grid overlay */
+.grid-overlay {
+  background-image: 
+    linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px);
+}
+
+/* Ruler styles */
+.ruler {
+  background: #1e1e2e;
+  color: #9ca3af;
+  font-size: 10px;
+}
+
+.ruler-mark {
+  position: absolute;
+  background: #4b5563;
+}
+
+/* Print preview bleed area */
+.bleed-area {
+  border: 1px dashed #ef4444;
+  background: rgba(239, 68, 68, 0.05);
+}
+
+/* Visual indicators */
+.chip-indicator {
+  background: linear-gradient(135deg, #d4af37 0%, #f4d03f 50%, #d4af37 100%);
+  border-radius: 4px;
+  box-shadow: inset 0 1px 2px rgba(255,255,255,0.3), 0 2px 4px rgba(0,0,0,0.3);
+}
+
+.magstripe-indicator {
+  background: linear-gradient(to bottom, #1a1a1a 0%, #333 50%, #1a1a1a 100%);
+  height: 10mm;
+  width: 100%;
+}
+
+/* Button styles */
+.btn {
+  @apply px-4 py-2 rounded-md font-medium transition-all duration-200 flex items-center gap-2;
+}
+
+.btn-primary {
+  @apply bg-primary-600 hover:bg-primary-500 text-white;
+}
+
+.btn-secondary {
+  @apply bg-dark-100 hover:bg-dark-200 text-gray-300 border border-gray-700;
+}
+
+.btn-danger {
+  @apply bg-red-600 hover:bg-red-500 text-white;
+}
+
+/* Input styles */
+.input {
+  @apply w-full px-3 py-2 bg-dark-100 border border-gray-700 rounded-md text-white 
+         placeholder-gray-500 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500;
+}
+
+/* Panel styles */
+.panel {
+  @apply bg-dark-100 border border-gray-800 rounded-lg;
+}
+
+.panel-header {
+  @apply px-4 py-3 border-b border-gray-800 font-medium text-gray-200;
+}
+
+.panel-content {
+  @apply p-4;
+}
+
+/* Toolbar styles */
+.toolbar-btn {
+  @apply p-2 rounded-md text-gray-400 hover:text-white hover:bg-dark-200 transition-colors;
+}
+
+.toolbar-btn.active {
+  @apply bg-primary-600 text-white;
+}
+
+/* Placeholder badge */
+.placeholder-badge {
+  @apply inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-primary-900 text-primary-200;
+}
