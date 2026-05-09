@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   ChevronLeft, User, Image as ImageIcon, Barcode, QrCode,
@@ -7,33 +7,61 @@ import {
 import useTemplateStore from '../stores/templateStore'
 import Button from '../components/common/Button'
 import Input from '../components/common/Input'
-import { generateFormFields, validateAllPlaceholders, generateExampleValues } from '../utils/placeholders'
+import { 
+  generateFormFields, 
+  validateAllPlaceholders, 
+  generateExampleValues,
+  collectPlaceholders 
+} from '../utils/placeholders'
+import { mmToPx } from '../utils/converters'
+import JsBarcode from 'jsbarcode'
+import QRCode from 'qrcode'
 
 const DataEntry = () => {
   const { templateId } = useParams()
   const navigate = useNavigate()
   const { loadTemplate, currentTemplate } = useTemplateStore()
+  const previewRef = useRef(null)
   
   const [isLoading, setIsLoading] = useState(true)
   const [formFields, setFormFields] = useState([])
   const [formValues, setFormValues] = useState({})
   const [errors, setErrors] = useState({})
-  const [previewValues, setPreviewValues] = useState({})
-  const [showPreview, setShowPreview] = useState(false)
+  const [barcodeCache, setBarcodeCache] = useState({})
+  const [qrCache, setQrCache] = useState({})
+  const [currentSide, setCurrentSide] = useState('front')
   
   useEffect(() => {
     const init = async () => {
       setIsLoading(true)
       const template = await loadTemplate(parseInt(templateId))
       
-      if (template && template.placeholders) {
-        const fields = generateFormFields(template.placeholders)
-        setFormFields(fields)
+      if (template) {
+        // Collect placeholders from both template.placeholders and elements
+        let allPlaceholders = template.placeholders || {}
         
-        // Initialize with example values
-        const examples = generateExampleValues(template.placeholders)
-        setFormValues(examples)
-        setPreviewValues(examples)
+        // Also collect from design elements if not already defined
+        const designData = template.design_data || {}
+        const frontElements = designData.front?.elements || []
+        const backElements = designData.back?.elements || []
+        
+        const frontPlaceholders = collectPlaceholders(frontElements)
+        const backPlaceholders = collectPlaceholders(backElements)
+        
+        // Merge all placeholders
+        allPlaceholders = { ...allPlaceholders, ...frontPlaceholders, ...backPlaceholders }
+        
+        if (Object.keys(allPlaceholders).length > 0) {
+          const fields = generateFormFields(allPlaceholders)
+          setFormFields(fields)
+          
+          // Initialize with example values
+          const examples = generateExampleValues(allPlaceholders)
+          setFormValues(examples)
+        } else {
+          setFormFields([])
+          setFormValues({})
+        }
       }
       
       setIsLoading(false)
@@ -41,6 +69,64 @@ const DataEntry = () => {
     
     init()
   }, [templateId])
+  
+  // Generate barcodes/QR codes when form values change
+  useEffect(() => {
+    const generateCodes = async () => {
+      if (!currentTemplate?.design_data) return
+      
+      const newBarcodeCache = {}
+      const newQrCache = {}
+      
+      // Check both front and back elements
+      const frontElements = currentTemplate.design_data.front?.elements || []
+      const backElements = currentTemplate.design_data.back?.elements || []
+      const allElements = [...frontElements, ...backElements]
+      
+      for (const element of allElements) {
+        if (element.type === 'barcode' || element.type === 'qrcode') {
+          let content = element.content || ''
+          
+          // Replace placeholder with form value
+          if (element.placeholder) {
+            const key = element.placeholder.replace(/[{}]/g, '')
+            content = formValues[key] || content
+          }
+          
+          if (element.type === 'barcode' && content) {
+            try {
+              const canvas = document.createElement('canvas')
+              JsBarcode(canvas, content, {
+                format: element.barcodeType || 'CODE128',
+                width: 2,
+                height: 50,
+                displayValue: true,
+                fontSize: 12
+              })
+              newBarcodeCache[element.id] = canvas.toDataURL()
+            } catch (e) {
+              console.error('Barcode generation failed:', e)
+            }
+          } else if (element.type === 'qrcode' && content) {
+            try {
+              const dataUrl = await QRCode.toDataURL(content, {
+                width: 100,
+                margin: 1
+              })
+              newQrCache[element.id] = dataUrl
+            } catch (e) {
+              console.error('QR generation failed:', e)
+            }
+          }
+        }
+      }
+      
+      setBarcodeCache(newBarcodeCache)
+      setQrCache(newQrCache)
+    }
+    
+    generateCodes()
+  }, [formValues, currentTemplate])
   
   const handleInputChange = (key, value) => {
     setFormValues((prev) => ({
@@ -68,18 +154,21 @@ const DataEntry = () => {
     reader.readAsDataURL(file)
   }
   
-  const handlePreview = () => {
-    setPreviewValues({ ...formValues })
-    setShowPreview(true)
-  }
-  
   const handlePrint = async () => {
     // Validate all fields
-    if (currentTemplate?.placeholders) {
-      const validation = validateAllPlaceholders(
-        currentTemplate.placeholders,
-        formValues
-      )
+    if (formFields.length > 0) {
+      // Build placeholders object from form fields
+      const placeholders = {}
+      formFields.forEach(field => {
+        placeholders[field.key] = {
+          type: field.type,
+          label: field.label,
+          required: field.required,
+          validation: field.validation
+        }
+      })
+      
+      const validation = validateAllPlaceholders(placeholders, formValues)
       
       if (!validation.valid) {
         const errorMap = {}
@@ -170,64 +259,220 @@ const DataEntry = () => {
     )
   }
   
-  // Simple card preview
+  // Render actual card preview using template design
   const renderCardPreview = () => {
     if (!currentTemplate) return null
     
-    const { width_mm, height_mm, orientation } = currentTemplate
-    const dimensions = orientation === 'landscape' 
-      ? { width: height_mm, height: width_mm }
-      : { width: width_mm, height: height_mm }
+    const { width_mm, height_mm, orientation, dpi, design_data } = currentTemplate
+    const cardWidth = orientation === 'landscape' ? height_mm : width_mm
+    const cardHeight = orientation === 'landscape' ? width_mm : height_mm
+    const MM_TO_PX = mmToPx(1, dpi || 300)
     
+    const canvasWidth = cardWidth * MM_TO_PX
+    const canvasHeight = cardHeight * MM_TO_PX
     const scale = 2 // Preview scale
+    
+    const displayWidth = cardWidth * scale
+    const displayHeight = cardHeight * scale
+    
+    // Use current side (front/back)
+    const sideData = design_data?.[currentSide] || { elements: [] }
+    const elements = sideData.elements || []
+    
+    // Render element for preview
+    const renderPreviewElement = (element) => {
+      const x = element.x * MM_TO_PX
+      const y = element.y * MM_TO_PX
+      const width = (element.width || 20) * MM_TO_PX
+      const height = (element.height || 20) * MM_TO_PX
+      
+      let content = element.content || ''
+      
+      // Replace placeholder with form value
+      if (element.placeholder) {
+        const key = element.placeholder.replace(/[{}]/g, '')
+        content = formValues[key] || element.exampleValue || element.placeholder
+      }
+      
+      switch (element.type) {
+        case 'text':
+          const textStyle = element.style || {}
+          const fontSize = (textStyle.fontSize || 12) * MM_TO_PX * 0.5
+          return (
+            <text
+              key={element.id}
+              x={x}
+              y={y + fontSize}
+              fontFamily={textStyle.fontFamily || 'Arial, sans-serif'}
+              fontSize={fontSize}
+              fontWeight={textStyle.fontWeight || 'normal'}
+              fill={textStyle.color || '#000000'}
+              textAnchor={textStyle.textAlign === 'center' ? 'middle' : textStyle.textAlign === 'right' ? 'end' : 'start'}
+            >
+              {content}
+            </text>
+          )
+          
+        case 'rect':
+        case 'shape':
+          const rectStyle = element.style || {}
+          return (
+            <rect
+              key={element.id}
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              fill={rectStyle.fill || '#3b82f6'}
+              stroke={rectStyle.stroke || 'transparent'}
+              rx={(rectStyle.borderRadius || 0) * MM_TO_PX}
+            />
+          )
+          
+        case 'image':
+          if (content && content.startsWith('data:')) {
+            return (
+              <image
+                key={element.id}
+                x={x}
+                y={y}
+                width={width}
+                height={height}
+                href={content}
+                preserveAspectRatio="xMidYMid slice"
+              />
+            )
+          }
+          return (
+            <g key={element.id}>
+              <rect
+                x={x}
+                y={y}
+                width={width}
+                height={height}
+                fill="#e5e7eb"
+                stroke="#9ca3af"
+              />
+              <text
+                x={x + width / 2}
+                y={y + height / 2}
+                fontFamily="Arial, sans-serif"
+                fontSize={3 * MM_TO_PX}
+                fill="#6b7280"
+                textAnchor="middle"
+                dominantBaseline="middle"
+              >
+                Photo
+              </text>
+            </g>
+          )
+          
+        case 'barcode':
+          const barcodeData = barcodeCache[element.id]
+          if (barcodeData) {
+            return (
+              <image
+                key={element.id}
+                x={x}
+                y={y}
+                width={width}
+                height={height}
+                href={barcodeData}
+                preserveAspectRatio="xMidYMid meet"
+              />
+            )
+          }
+          return (
+            <g key={element.id}>
+              <rect
+                x={x}
+                y={y}
+                width={width}
+                height={height}
+                fill="#ffffff"
+                stroke="#e5e7eb"
+              />
+              <text
+                x={x + width / 2}
+                y={y + height / 2}
+                fontFamily="Arial, sans-serif"
+                fontSize={2 * MM_TO_PX}
+                fill="#9ca3af"
+                textAnchor="middle"
+                dominantBaseline="middle"
+              >
+                Barcode
+              </text>
+            </g>
+          )
+          
+        case 'qrcode':
+          const qrData = qrCache[element.id]
+          if (qrData) {
+            return (
+              <image
+                key={element.id}
+                x={x}
+                y={y}
+                width={width}
+                height={height}
+                href={qrData}
+                preserveAspectRatio="xMidYMid meet"
+              />
+            )
+          }
+          return (
+            <g key={element.id}>
+              <rect
+                x={x}
+                y={y}
+                width={width}
+                height={height}
+                fill="#ffffff"
+                stroke="#e5e7eb"
+              />
+              <text
+                x={x + width / 2}
+                y={y + height / 2}
+                fontFamily="Arial, sans-serif"
+                fontSize={2 * MM_TO_PX}
+                fill="#9ca3af"
+                textAnchor="middle"
+                dominantBaseline="middle"
+              >
+                QR Code
+              </text>
+            </g>
+          )
+          
+        default:
+          return null
+      }
+    }
     
     return (
       <div
-        className="bg-white rounded-lg shadow-lg overflow-hidden relative"
+        key={currentSide} // Force re-render when side changes
+        className="bg-white rounded-lg shadow-lg overflow-hidden"
         style={{
-          width: dimensions.width * scale,
-          height: dimensions.height * scale
+          width: displayWidth,
+          height: displayHeight
         }}
       >
-        {/* Placeholder content */}
-        <div className="absolute inset-4 flex flex-col justify-between">
-          <div className="space-y-2">
-            {formFields.filter(f => f.type === 'text').slice(0, 3).map((field) => (
-              <div key={field.key}>
-                <span className="text-xs text-gray-400">{field.label}</span>
-                <p className="text-sm font-medium text-gray-800 truncate">
-                  {previewValues[field.key] || `[${field.key}]`}
-                </p>
-              </div>
-            ))}
-          </div>
-          
-          <div className="flex justify-between items-end">
-            {formFields.filter(f => f.type === 'image').slice(0, 1).map((field) => (
-              <div key={field.key}>
-                {previewValues[field.key] ? (
-                  <img
-                    src={previewValues[field.key]}
-                    alt={field.label}
-                    className="w-16 h-20 object-cover rounded"
-                  />
-                ) : (
-                  <div className="w-16 h-20 bg-gray-200 rounded flex items-center justify-center">
-                    <ImageIcon className="h-6 w-6 text-gray-400" />
-                  </div>
-                )}
-              </div>
-            ))}
-            
-            {formFields.filter(f => f.type === 'barcode' || f.type === 'qrcode').slice(0, 1).map((field) => (
-              <div key={field.key} className="text-right">
-                <div className="w-20 h-8 bg-gray-800 rounded flex items-center justify-center">
-                  <span className="text-[8px] text-white">[BARCODE]</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <svg
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
+        >
+          <rect
+            x={0}
+            y={0}
+            width={canvasWidth}
+            height={canvasHeight}
+            fill="#ffffff"
+          />
+          {elements.map(renderPreviewElement)}
+        </svg>
       </div>
     )
   }
@@ -263,14 +508,6 @@ const DataEntry = () => {
         </div>
         
         <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={Eye}
-            onClick={handlePreview}
-          >
-            Preview
-          </Button>
           <Button
             variant="primary"
             size="sm"
@@ -312,13 +549,36 @@ const DataEntry = () => {
             Card Preview
           </h3>
           
-          <div className="flex-1 flex items-center justify-center">
+          {/* Side Toggle */}
+          <div className="flex gap-2 mb-4">
+            <button
+              onClick={() => setCurrentSide('front')}
+              className={`flex-1 px-3 py-2 rounded text-sm transition-colors ${
+                currentSide === 'front'
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-dark-200 text-gray-400 hover:text-white'
+              }`}
+            >
+              Front
+            </button>
+            <button
+              onClick={() => setCurrentSide('back')}
+              className={`flex-1 px-3 py-2 rounded text-sm transition-colors ${
+                currentSide === 'back'
+                  ? 'bg-primary-600 text-white'
+                  : 'bg-dark-200 text-gray-400 hover:text-white'
+              }`}
+            >
+              Back
+            </button>
+          </div>
+          
+          <div className="flex-1 flex items-center justify-center overflow-auto">
             {renderCardPreview()}
           </div>
           
           <div className="mt-4 text-xs text-gray-500 text-center">
-            <p>This is a simplified preview.</p>
-            <p>Actual card design may vary.</p>
+            <p>Preview updates automatically as you type.</p>
           </div>
         </div>
       </div>

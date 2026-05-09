@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Plus, Search, Filter, Download, Upload, Settings,
@@ -7,16 +7,188 @@ import {
 } from 'lucide-react'
 import useTemplateStore from '../stores/templateStore'
 import { TEMPLATE_CATEGORIES } from '../utils/constants'
+import { mmToPx } from '../utils/converters'
 import Button from '../components/common/Button'
 import Input from '../components/common/Input'
 import Modal from '../components/common/Modal'
 import Dropdown from '../components/common/Dropdown'
+
+// Template Preview Component - renders a mini SVG preview of the template
+const TemplatePreview = ({ template }) => {
+  if (!template) return null
+  
+  const { width_mm, height_mm, orientation, dpi, design_data } = template
+  const cardWidth = orientation === 'landscape' ? height_mm : width_mm
+  const cardHeight = orientation === 'landscape' ? width_mm : height_mm
+  const MM_TO_PX = mmToPx(1, dpi || 300)
+  
+  const canvasWidth = cardWidth * MM_TO_PX
+  const canvasHeight = cardHeight * MM_TO_PX
+  
+  // Scale down for thumbnail
+  const maxWidth = 200
+  const scale = Math.min(maxWidth / canvasWidth, maxWidth / canvasHeight)
+  const displayWidth = canvasWidth * scale
+  const displayHeight = canvasHeight * scale
+  
+  const elements = design_data?.front?.elements || []
+  
+  const renderElement = (element) => {
+    const x = element.x * MM_TO_PX * scale
+    const y = element.y * MM_TO_PX * scale
+    const width = (element.width || 20) * MM_TO_PX * scale
+    const height = (element.height || 20) * MM_TO_PX * scale
+    
+    let content = element.content || ''
+    if (element.placeholder) {
+      content = element.exampleValue || element.placeholder
+    }
+    
+    switch (element.type) {
+      case 'text':
+        const textStyle = element.style || {}
+        const fontSize = (textStyle.fontSize || 12) * MM_TO_PX * 0.5 * scale
+        return (
+          <text
+            key={element.id}
+            x={x}
+            y={y + fontSize}
+            fontFamily={textStyle.fontFamily || 'Arial, sans-serif'}
+            fontSize={fontSize}
+            fontWeight={textStyle.fontWeight || 'normal'}
+            fill={textStyle.color || '#000000'}
+            textAnchor={textStyle.textAlign === 'center' ? 'middle' : textStyle.textAlign === 'right' ? 'end' : 'start'}
+          >
+            {content}
+          </text>
+        )
+        
+      case 'rect':
+      case 'shape':
+        const rectStyle = element.style || {}
+        return (
+          <rect
+            key={element.id}
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            fill={rectStyle.fill || '#3b82f6'}
+            stroke={rectStyle.stroke || 'transparent'}
+            rx={(rectStyle.borderRadius || 0) * MM_TO_PX * scale}
+          />
+        )
+        
+      case 'image':
+        return (
+          <g key={element.id}>
+            <rect
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              fill="#e5e7eb"
+              stroke="#9ca3af"
+              strokeWidth="1"
+            />
+            <text
+              x={x + width / 2}
+              y={y + height / 2}
+              fontFamily="Arial, sans-serif"
+              fontSize={3 * MM_TO_PX * scale}
+              fill="#6b7280"
+              textAnchor="middle"
+              dominantBaseline="middle"
+            >
+              IMG
+            </text>
+          </g>
+        )
+        
+      case 'barcode':
+        return (
+          <g key={element.id}>
+            <rect
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              fill="#ffffff"
+              stroke="#000000"
+              strokeWidth="1"
+            />
+            {/* Simple barcode lines */}
+            {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => (
+              <rect
+                key={i}
+                x={x + 2 + i * ((width - 4) / 10)}
+                y={y + 2}
+                width={Math.max(1, Math.random() * 2 + 0.5)}
+                height={height - 4}
+                fill="#000000"
+              />
+            ))}
+          </g>
+        )
+        
+      case 'qrcode':
+        return (
+          <g key={element.id}>
+            <rect
+              x={x}
+              y={y}
+              width={width}
+              height={height}
+              fill="#ffffff"
+              stroke="#000000"
+              strokeWidth="1"
+            />
+            {/* Simple QR pattern */}
+            {[0, 1, 2].map(row =>
+              [0, 1, 2].map(col => (
+                <rect
+                  key={`${row}-${col}`}
+                  x={x + 2 + col * ((width - 4) / 3)}
+                  y={y + 2 + row * ((height - 4) / 3)}
+                  width={((width - 4) / 3) - 1}
+                  height={((height - 4) / 3) - 1}
+                  fill={(row + col) % 2 === 0 ? '#000000' : '#ffffff'}
+                />
+              ))
+            )}
+          </g>
+        )
+        
+      default:
+        return null
+    }
+  }
+  
+  return (
+    <svg
+      width="100%"
+      height="100%"
+      viewBox={`0 0 ${displayWidth} ${displayHeight}`}
+      preserveAspectRatio="xMidYMid meet"
+    >
+      <rect
+        x={0}
+        y={0}
+        width={displayWidth}
+        height={displayHeight}
+        fill="#ffffff"
+      />
+      {elements.map(renderElement)}
+    </svg>
+  )
+}
 
 const Dashboard = () => {
   const navigate = useNavigate()
   const {
     templates,
     loading,
+    error: templateError,
     loadTemplates,
     deleteTemplate,
     exportTemplate,
@@ -30,7 +202,14 @@ const Dashboard = () => {
   const [isImporting, setIsImporting] = useState(false)
   
   useEffect(() => {
-    loadTemplates()
+    const fetchTemplates = async () => {
+      try {
+        await loadTemplates()
+      } catch (err) {
+        console.error('Failed to load templates:', err)
+      }
+    }
+    fetchTemplates()
   }, [])
   
   // Filter templates
@@ -177,7 +356,15 @@ const Dashboard = () => {
           </div>
           
           {/* Templates Grid */}
-          {loading ? (
+          {templateError ? (
+            <div className="flex flex-col items-center justify-center h-64 text-red-400">
+              <p className="text-lg font-semibold mb-2">Error loading templates</p>
+              <p className="text-sm text-gray-400 mb-4">{templateError}</p>
+              <Button variant="secondary" onClick={() => loadTemplates()}>
+                Retry
+              </Button>
+            </div>
+          ) : loading ? (
             <div className="flex items-center justify-center h-64">
               <div className="animate-spin h-8 w-8 border-2 border-primary-500 border-t-transparent rounded-full" />
             </div>
@@ -196,7 +383,7 @@ const Dashboard = () => {
                 >
                   {/* Thumbnail */}
                   <div 
-                    className="aspect-[86/54] bg-dark-200 relative cursor-pointer"
+                    className="aspect-[86/54] bg-dark-200 relative cursor-pointer overflow-hidden"
                     onClick={() => navigate(`/designer/${template.id}`)}
                   >
                     {template.thumbnail ? (
@@ -206,8 +393,8 @@ const Dashboard = () => {
                         className="w-full h-full object-contain"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center">
-                        <FileText className="h-12 w-12 text-gray-600" />
+                      <div className="w-full h-full flex items-center justify-center p-2">
+                        <TemplatePreview template={template} />
                       </div>
                     )}
                     

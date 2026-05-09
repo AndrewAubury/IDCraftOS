@@ -57,12 +57,7 @@ const useTemplateStore = create(
         set({ loading: true, error: null })
         try {
           const template = await window.electronAPI.templates.getById(id)
-          // Parse JSON fields
-          if (template) {
-            template.design_data = JSON.parse(template.design_data)
-            template.placeholders = JSON.parse(template.placeholders || '{}')
-            template.tags = JSON.parse(template.tags || '[]')
-          }
+          // JSON fields are already parsed by the backend, no need to parse again
           set({ currentTemplate: template, loading: false })
           return template
         } catch (err) {

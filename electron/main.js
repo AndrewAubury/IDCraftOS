@@ -14,14 +14,15 @@ function getDatabasePath() {
 }
 
 function initDatabase() {
-  const dbPath = getDatabasePath()
-  db = new Database(dbPath)
-  
-  // Enable WAL mode for better performance
-  db.pragma('journal_mode = WAL')
-  
-  // Create tables
-  db.exec(`
+  try {
+    const dbPath = getDatabasePath()
+    db = new Database(dbPath)
+    
+    // Enable WAL mode for better performance
+    db.pragma('journal_mode = WAL')
+    
+    // Create tables
+    db.exec(`
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT,
@@ -67,14 +68,18 @@ function initDatabase() {
   
   console.log('Database initialized at:', dbPath)
   
-  // Seed built-in templates
-  try {
-    seedBuiltinTemplates(db)
+    // Seed built-in templates
+    try {
+      seedBuiltinTemplates(db)
+    } catch (err) {
+      console.error('Failed to seed built-in templates:', err)
+    }
+    
+    return db
   } catch (err) {
-    console.error('Failed to seed built-in templates:', err)
+    console.error('Database initialization failed:', err)
+    throw err
   }
-  
-  return db
 }
 
 // Built-in templates
@@ -164,7 +169,7 @@ const seedBuiltinTemplates = (db) => {
     },
     {
       name: 'Visitor Badge',
-      description: 'Temporary visitor badge',
+      description: 'Temporary visitor badge with photo',
       category: 'visitor',
       tags: JSON.stringify(['visitor', 'temporary']),
       width_mm: 86,
@@ -180,10 +185,11 @@ const seedBuiltinTemplates = (db) => {
           background: { type: 'color', value: '#fef3c7' },
           elements: [
             { id: 'visitor_label', type: 'text', name: 'Visitor Label', content: 'VISITOR', x: 5, y: 5, width: 76, height: 12, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 24, fontWeight: 'bold', color: '#b45309', textAlign: 'center' }},
-            { id: 'name', type: 'text', name: 'Visitor Name', placeholder: '{name}', exampleValue: 'Robert Johnson', x: 5, y: 20, width: 76, height: 8, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 18, fontWeight: 'bold', color: '#000000', textAlign: 'center' }},
-            { id: 'host', type: 'text', name: 'Host', placeholder: '{department}', exampleValue: 'Visiting: Sarah Williams', x: 5, y: 30, width: 76, height: 6, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 11, fontWeight: 'normal', color: '#4b5563', textAlign: 'center' }},
-            { id: 'date', type: 'text', name: 'Date', placeholder: '{validFrom}', exampleValue: '01/15/2024', x: 5, y: 38, width: 76, height: 5, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: 'normal', color: '#6b7280', textAlign: 'center' }},
-            { id: 'qrcode', type: 'qrcode', name: 'Check-in QR', placeholder: '{id}', exampleValue: 'VIS-2024-001', x: 35, y: 44, width: 16, height: 8, rotation: 0, layer: 'content' }
+            { id: 'photo', type: 'image', name: 'Photo', placeholder: '{photo}', x: 5, y: 14, width: 20, height: 26, rotation: 0, layer: 'content', style: { borderWidth: 1, borderColor: '#d4d4d4', borderRadius: 2, objectFit: 'cover' }},
+            { id: 'name', type: 'text', name: 'Visitor Name', placeholder: '{name}', exampleValue: 'Robert Johnson', x: 28, y: 16, width: 53, height: 8, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 16, fontWeight: 'bold', color: '#000000', textAlign: 'left' }},
+            { id: 'host', type: 'text', name: 'Host', placeholder: '{department}', exampleValue: 'Visiting: Sarah Williams', x: 28, y: 25, width: 53, height: 6, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: 'normal', color: '#4b5563', textAlign: 'left' }},
+            { id: 'date', type: 'text', name: 'Date', placeholder: '{validFrom}', exampleValue: '01/15/2024', x: 28, y: 32, width: 53, height: 5, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 9, fontWeight: 'normal', color: '#6b7280', textAlign: 'left' }},
+            { id: 'qrcode', type: 'qrcode', name: 'Check-in QR', placeholder: '{id}', exampleValue: 'VIS-2024-001', x: 65, y: 38, width: 16, height: 14, rotation: 0, layer: 'content' }
           ]
         },
         back: {
@@ -199,7 +205,8 @@ const seedBuiltinTemplates = (db) => {
         name: { type: 'text', label: 'Visitor Name', example: 'Robert Johnson', required: true },
         department: { type: 'text', label: 'Visiting/Host', example: 'Sarah Williams', required: false },
         validFrom: { type: 'text', label: 'Date', example: '01/15/2024', required: false },
-        id: { type: 'text', label: 'Visitor ID', example: 'VIS-2024-001', required: false }
+        id: { type: 'text', label: 'Visitor ID', example: 'VIS-2024-001', required: false },
+        photo: { type: 'image', label: 'Photo', example: '', required: false, validation: { maxSize: '2MB', formats: ['jpg', 'png'] }}
       })
     },
     {
@@ -261,27 +268,27 @@ const seedBuiltinTemplates = (db) => {
         front: {
           background: { type: 'color', value: '#fef2f2' },
           elements: [
-            { id: 'photo', type: 'image', name: 'Photo', placeholder: '{photo}', x: 5, y: 5, width: 25, height: 32, rotation: 0, layer: 'content', style: { borderWidth: 2, borderColor: '#dc2626', borderRadius: 2, objectFit: 'cover' }},
-            { id: 'staff_badge', type: 'text', name: 'Staff Badge', content: 'STAFF', x: 32, y: 5, width: 49, height: 8, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 14, fontWeight: 'bold', color: '#dc2626', textAlign: 'left' }},
-            { id: 'name', type: 'text', name: 'Name', placeholder: '{name}', exampleValue: 'David Wilson', x: 32, y: 14, width: 49, height: 7, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 13, fontWeight: 'bold', color: '#000000', textAlign: 'left' }},
-            { id: 'clearance', type: 'text', name: 'Clearance', placeholder: '{department}', exampleValue: 'CLEARANCE: LEVEL 3', x: 32, y: 22, width: 49, height: 6, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 11, fontWeight: 'bold', color: '#dc2626', textAlign: 'left' }},
-            { id: 'id', type: 'text', name: 'Access ID', placeholder: '{id}', exampleValue: 'ACS-8842', x: 32, y: 29, width: 49, height: 5, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: 'normal', color: '#4b5563', textAlign: 'left' }},
-            { id: 'barcode', type: 'barcode', name: 'Access Barcode', placeholder: '{id}', exampleValue: 'ACS-8842', x: 32, y: 37, width: 30, height: 8, rotation: 0, layer: 'content', barcodeType: 'code128', barcodeOptions: { displayValue: false }}
+            { id: 'photo', type: 'image', name: 'Photo', placeholder: '{photo}', x: 5, y: 5, width: 22, height: 28, rotation: 0, layer: 'content', style: { borderWidth: 2, borderColor: '#dc2626', borderRadius: 2, objectFit: 'cover' }},
+            { id: 'staff_badge', type: 'text', name: 'Staff Badge', content: 'STAFF', x: 30, y: 5, width: 19, height: 6, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 12, fontWeight: 'bold', color: '#dc2626', textAlign: 'left' }},
+            { id: 'name', type: 'text', name: 'Name', placeholder: '{name}', exampleValue: 'David Wilson', x: 30, y: 12, width: 19, height: 6, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 11, fontWeight: 'bold', color: '#000000', textAlign: 'left' }},
+            { id: 'clearance', type: 'text', name: 'Clearance', placeholder: '{department}', exampleValue: 'LEVEL 3', x: 30, y: 19, width: 19, height: 5, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 9, fontWeight: 'bold', color: '#dc2626', textAlign: 'left' }},
+            { id: 'id', type: 'text', name: 'Access ID', placeholder: '{id}', exampleValue: 'ACS-8842', x: 30, y: 25, width: 19, height: 4, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 8, fontWeight: 'normal', color: '#4b5563', textAlign: 'left' }},
+            { id: 'barcode', type: 'barcode', name: 'Access Barcode', placeholder: '{id}', exampleValue: 'ACS-8842', x: 5, y: 36, width: 44, height: 10, rotation: 0, layer: 'content', barcodeType: 'code128', barcodeOptions: { displayValue: true }}
           ]
         },
         back: {
           background: { type: 'color', value: '#fef2f2' },
           elements: [
-            { id: 'warning', type: 'text', name: 'Warning', content: 'AUTHORIZED PERSONNEL ONLY', x: 5, y: 10, width: 76, height: 8, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 14, fontWeight: 'bold', color: '#dc2626', textAlign: 'center' }},
-            { id: 'emergency', type: 'text', name: 'Emergency', content: 'Emergency: (555) SECURITY', x: 5, y: 25, width: 76, height: 5, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: 'bold', color: '#000000', textAlign: 'center' }}
+            { id: 'warning', type: 'text', name: 'Warning', content: 'AUTHORIZED PERSONNEL ONLY', x: 5, y: 15, width: 44, height: 6, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 10, fontWeight: 'bold', color: '#dc2626', textAlign: 'center' }},
+            { id: 'emergency', type: 'text', name: 'Emergency', content: 'Emergency: (555) SECURITY', x: 5, y: 28, width: 44, height: 4, rotation: 0, layer: 'content', style: { fontFamily: 'Inter, sans-serif', fontSize: 8, fontWeight: 'bold', color: '#000000', textAlign: 'center' }}
           ],
-          visualFeatures: { magstripe: { enabled: true, position: 'top', height: 10 }}
+          visualFeatures: { magstripe: { enabled: true, position: 'top', height: 8 }}
         },
         frontFeatures: { chip: { enabled: false }}
       }),
       placeholders: JSON.stringify({
         name: { type: 'text', label: 'Full Name', example: 'David Wilson', required: true },
-        department: { type: 'text', label: 'Clearance Level', example: 'CLEARANCE: LEVEL 3', required: false },
+        department: { type: 'text', label: 'Clearance Level', example: 'LEVEL 3', required: false },
         id: { type: 'text', label: 'Access ID', example: 'ACS-8842', required: true },
         photo: { type: 'image', label: 'Photo', example: '', required: true, validation: { maxSize: '2MB', formats: ['jpg', 'png'] }}
       })
@@ -321,7 +328,8 @@ function createWindow() {
     height: 900,
     show: false,
     autoHideMenuBar: true,
-    titleBarStyle: 'hiddenInset',
+    titleBarStyle: process.platform === 'darwin' ? 'default' : 'hiddenInset',
+    trafficLightPosition: { x: 10, y: 10 },
     webPreferences: {
       preload: join(__dirname, '../preload/preload.js'),
       sandbox: false,
@@ -348,7 +356,12 @@ function createWindow() {
 app.whenReady().then(() => {
   electronApp.setAppUserModelId('com.electron')
   
-  initDatabase()
+  try {
+    initDatabase()
+  } catch (err) {
+    console.error('Failed to initialize database:', err)
+    dialog.showErrorBox('Database Error', 'Failed to initialize database. Please restart the application.')
+  }
 
   app.on('browser-window-created', (_, window) => {
     optimizer.watchWindowShortcuts(window)
@@ -564,13 +577,27 @@ function setupIpcHandlers() {
     return result.lastInsertRowid
   })
   
+  ipcMain.handle('records:getById', (_, id) => {
+    return db.prepare('SELECT * FROM records WHERE id = ?').get(id)
+  })
+  
   ipcMain.handle('records:getByTemplate', (_, templateId) => {
     return db.prepare('SELECT * FROM records WHERE template_id = ? ORDER BY created_at DESC').all(templateId)
   })
 
   // Print
   ipcMain.handle('print:getPrinters', () => {
-    return require('electron').webContents.getAllWebContents()[0].getPrinters()
+    // Get printers from the main window's webContents
+    const windows = BrowserWindow.getAllWindows()
+    if (windows.length > 0 && windows[0].webContents) {
+      try {
+        return windows[0].webContents.getPrintersAsync()
+      } catch (e) {
+        console.error('Failed to get printers:', e)
+        return []
+      }
+    }
+    return []
   })
   
   ipcMain.handle('print:record', (_, recordId, printerName, copies = 1) => {

@@ -147,17 +147,49 @@ const PropertiesPanel = () => {
         {selectedElement.type === 'text' && (
           <div>
             <h4 className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">
-              Text Style
+              Text Content
             </h4>
             <div className="space-y-3">
               <div>
                 <label className="text-xs text-gray-500">Content</label>
                 <textarea
-                  value={selectedElement.content || selectedElement.placeholder || ''}
+                  value={selectedElement.content || ''}
                   onChange={(e) => handleUpdateElement({ content: e.target.value })}
                   className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm resize-none"
                   rows={2}
+                  placeholder="Enter text content..."
                 />
+              </div>
+              
+              <div>
+                <label className="text-xs text-gray-500">Or use Placeholder</label>
+                <select
+                  value={selectedElement.placeholder || ''}
+                  onChange={(e) => handleUpdateElement({ 
+                    placeholder: e.target.value || undefined,
+                    content: e.target.value ? '' : selectedElement.content
+                  })}
+                  className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                >
+                  <option value="">-- No placeholder --</option>
+                  <option value="{name}">Name</option>
+                  <option value="{firstName}">First Name</option>
+                  <option value="{lastName}">Last Name</option>
+                  <option value="{id}">ID Number</option>
+                  <option value="{department}">Department</option>
+                  <option value="{role}">Role/Title</option>
+                  <option value="{email}">Email</option>
+                  <option value="{phone}">Phone</option>
+                  <option value="{company}">Company</option>
+                  <option value="{validFrom}">Valid From</option>
+                  <option value="{validUntil}">Valid Until</option>
+                  <option value="{issueDate}">Issue Date</option>
+                </select>
+                {selectedElement.placeholder && (
+                  <p className="text-xs text-primary-400 mt-1">
+                    Using placeholder: {selectedElement.placeholder}
+                  </p>
+                )}
               </div>
               
               <div>
@@ -232,6 +264,75 @@ const PropertiesPanel = () => {
           </div>
         )}
         
+        {/* Barcode/QR Code Properties */}
+        {(selectedElement.type === 'barcode' || selectedElement.type === 'qrcode') && (
+          <div>
+            <h4 className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">
+              {selectedElement.type === 'qrcode' ? 'QR Code' : 'Barcode'} Content
+            </h4>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-gray-500">Content</label>
+                <input
+                  type="text"
+                  value={selectedElement.content || ''}
+                  onChange={(e) => handleUpdateElement({ content: e.target.value })}
+                  className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                  placeholder={selectedElement.type === 'qrcode' ? 'https://example.com' : '123456789'}
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                  {selectedElement.type === 'qrcode' 
+                    ? 'Enter URL or text for QR code' 
+                    : 'Enter numbers/text for barcode'}
+                </p>
+              </div>
+              
+              <div>
+                <label className="text-xs text-gray-500">Or use Placeholder</label>
+                <select
+                  value={selectedElement.placeholder || ''}
+                  onChange={(e) => handleUpdateElement({ 
+                    placeholder: e.target.value || undefined,
+                    content: e.target.value ? '' : selectedElement.content
+                  })}
+                  className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                >
+                  <option value="">-- No placeholder --</option>
+                  <option value="{id}">ID Number</option>
+                  <option value="{name}">Name</option>
+                  <option value="{email}">Email</option>
+                  <option value="{phone}">Phone</option>
+                  <option value="{barcode}">Barcode Value</option>
+                  <option value="{qrcode}">QR Code Value</option>
+                </select>
+                {selectedElement.placeholder && (
+                  <p className="text-xs text-primary-400 mt-1">
+                    Using placeholder: {selectedElement.placeholder}
+                  </p>
+                )}
+              </div>
+              
+              {selectedElement.type === 'barcode' && (
+                <div>
+                  <label className="text-xs text-gray-500">Barcode Type</label>
+                  <select
+                    value={selectedElement.barcodeType || 'CODE128'}
+                    onChange={(e) => handleUpdateElement({ barcodeType: e.target.value })}
+                    className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                  >
+                    <option value="CODE128">Code 128 (Default)</option>
+                    <option value="CODE39">Code 39</option>
+                    <option value="EAN13">EAN-13</option>
+                    <option value="EAN8">EAN-8</option>
+                    <option value="UPC">UPC</option>
+                    <option value="ITF14">ITF-14</option>
+                  </select>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+        
         {/* Shape Properties */}
         {(selectedElement.type === 'rect' || selectedElement.type === 'shape') && (
           <div>
@@ -275,6 +376,80 @@ const PropertiesPanel = () => {
                   className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
                   min="0"
                 />
+              </div>
+            </div>
+          </div>
+        )}
+        
+        {/* Image Properties */}
+        {selectedElement.type === 'image' && (
+          <div>
+            <h4 className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">
+              Image Style
+            </h4>
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-gray-500">Border Width</label>
+                <input
+                  type="number"
+                  value={selectedElement.style?.borderWidth || 0}
+                  onChange={(e) => handleStyleChange('borderWidth', parseInt(e.target.value))}
+                  className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                  min="0"
+                />
+              </div>
+              
+              <div>
+                <label className="text-xs text-gray-500">Border Color</label>
+                <ColorPicker
+                  value={selectedElement.style?.borderColor || '#000000'}
+                  onChange={(color) => handleStyleChange('borderColor', color)}
+                />
+              </div>
+              
+              <div>
+                <label className="text-xs text-gray-500">Border Radius</label>
+                <input
+                  type="number"
+                  value={selectedElement.style?.borderRadius || 0}
+                  onChange={(e) => handleStyleChange('borderRadius', parseInt(e.target.value))}
+                  className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                  min="0"
+                />
+              </div>
+              
+              <div>
+                <label className="text-xs text-gray-500">Object Fit</label>
+                <select
+                  value={selectedElement.style?.objectFit || 'cover'}
+                  onChange={(e) => handleStyleChange('objectFit', e.target.value)}
+                  className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                >
+                  <option value="cover">Cover (fill frame)</option>
+                  <option value="contain">Contain (show all)</option>
+                  <option value="fill">Fill (stretch)</option>
+                </select>
+              </div>
+              
+              <div>
+                <label className="text-xs text-gray-500">Or use Placeholder</label>
+                <select
+                  value={selectedElement.placeholder || ''}
+                  onChange={(e) => handleUpdateElement({ 
+                    placeholder: e.target.value || undefined
+                  })}
+                  className="w-full px-2 py-1.5 bg-dark-200 border border-gray-700 rounded text-sm"
+                >
+                  <option value="">-- No placeholder --</option>
+                  <option value="{photo}">Photo</option>
+                  <option value="{logo}">Logo</option>
+                  <option value="{signature}">Signature</option>
+                </select>
+                {selectedElement.placeholder && (
+                  <p className="text-xs text-primary-400 mt-1">
+                    Using placeholder: {selectedElement.placeholder}
+                  </p>
+                )}
               </div>
             </div>
           </div>

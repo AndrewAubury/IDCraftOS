@@ -51,8 +51,12 @@ const useShortcuts = () => {
       return
     }
     
-    // Delete: Delete key
-    if (e.key === 'Delete' && selectedElementIds.length > 0) {
+    // Delete: Delete or Backspace key
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selectedElementIds.length > 0) {
+      // Don't delete if user is typing in an input
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
+        return
+      }
       e.preventDefault()
       selectedElementIds.forEach((id) => removeElement(id))
       return

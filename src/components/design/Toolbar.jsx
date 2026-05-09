@@ -9,7 +9,7 @@ import useTemplateStore from '../../stores/templateStore'
 import Button from '../common/Button'
 import Tooltip from '../common/Tooltip'
 
-const Toolbar = ({ onSave }) => {
+const Toolbar = () => {
   const {
     currentSide,
     setCurrentSide,
@@ -198,16 +198,6 @@ const Toolbar = ({ onSave }) => {
           </button>
         </Tooltip>
         
-        <div className="w-px h-6 bg-gray-700 mx-1" />
-        
-        <Button
-          variant="secondary"
-          size="sm"
-          icon={Save}
-          onClick={onSave}
-        >
-          Save
-        </Button>
       </div>
     </div>
   )

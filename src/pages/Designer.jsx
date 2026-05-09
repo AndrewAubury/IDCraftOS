@@ -1,11 +1,11 @@
 import { useEffect, useState, useCallback } from 'react'
 import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import {
-  ChevronLeft, Save, Plus, Type, Image as ImageIcon, Square,
-  Barcode, QrCode, Database
+  ChevronLeft, Save, Database, Check
 } from 'lucide-react'
 import useDesignStore from '../stores/designStore'
 import useTemplateStore from '../stores/templateStore'
+import useShortcuts from '../hooks/useShortcuts'
 import Canvas from '../components/design/Canvas'
 import Toolbar from '../components/design/Toolbar'
 import PropertiesPanel from '../components/design/PropertiesPanel'
@@ -23,6 +23,7 @@ const Designer = () => {
   
   const {
     currentTemplate,
+    error: templateError,
     loadTemplate,
     saveTemplate,
     updateTemplateInDb
@@ -44,39 +45,47 @@ const Designer = () => {
   const [templateName, setTemplateName] = useState('')
   const [templateDescription, setTemplateDescription] = useState('')
   const [selectedTool, setSelectedTool] = useState('select')
+  const [saveStatus, setSaveStatus] = useState('idle') // 'idle' | 'saving' | 'saved'
+  
+  // Enable keyboard shortcuts
+  useShortcuts()
   
   // Load template on mount
   useEffect(() => {
     const init = async () => {
       setIsLoading(true)
       
-      if (templateId) {
-        // Load existing template
-        const template = await loadTemplate(parseInt(templateId))
-        if (template) {
-          loadFromTemplate(template)
-          setTemplateName(template.name)
-          setTemplateDescription(template.description || '')
+      try {
+        if (templateId) {
+          // Load existing template
+          const template = await loadTemplate(parseInt(templateId))
+          if (template) {
+            loadFromTemplate(template)
+            setTemplateName(template.name)
+            setTemplateDescription(template.description || '')
+          }
+        } else if (cardSize) {
+          // New template from size preset
+          reset()
+          const size = CARD_SIZES[cardSize] || CARD_SIZES.cr80
+          setCardSpecs({
+            width: size.width,
+            height: size.height,
+            orientation: 'portrait'
+          })
+          setTemplateName('Untitled Template')
+          saveState()
+        } else {
+          // New blank template
+          reset()
+          setTemplateName('Untitled Template')
+          saveState()
         }
-      } else if (cardSize) {
-        // New template from size preset
-        reset()
-        const size = CARD_SIZES[cardSize] || CARD_SIZES.cr80
-        setCardSpecs({
-          width: size.width,
-          height: size.height,
-          orientation: 'portrait'
-        })
-        setTemplateName('Untitled Template')
-        saveState()
-      } else {
-        // New blank template
-        reset()
-        setTemplateName('Untitled Template')
-        saveState()
+      } catch (err) {
+        console.error('Failed to initialize designer:', err)
+      } finally {
+        setIsLoading(false)
       }
-      
-      setIsLoading(false)
     }
     
     init()
@@ -158,13 +167,35 @@ const Designer = () => {
         break
         
       case 'barcode':
-        newElement = createPlaceholderElement('barcode', 'barcode', centerX, centerY)
-        newElement.id = id
+        newElement = {
+          id,
+          type: 'barcode',
+          name: 'Barcode',
+          content: '123456789',
+          x: centerX,
+          y: centerY,
+          width: 35,
+          height: 10,
+          rotation: 0,
+          layer: 'content',
+          barcodeType: 'CODE128',
+          barcodeOptions: { displayValue: true }
+        }
         break
         
       case 'qrcode':
-        newElement = createPlaceholderElement('qrcode', 'qrcode', centerX, centerY)
-        newElement.id = id
+        newElement = {
+          id,
+          type: 'qrcode',
+          name: 'QR Code',
+          content: 'https://example.com',
+          x: centerX,
+          y: centerY,
+          width: 20,
+          height: 20,
+          rotation: 0,
+          layer: 'content'
+        }
         break
         
       default:
@@ -176,29 +207,38 @@ const Designer = () => {
   }, [cardSpecs, addElement, saveState])
   
   const handleSave = async () => {
-    if (templateId) {
-      // Update existing
-      const designData = {
-        version: '1.0',
-        [currentSide]: {
-          elements,
-          background: { type: 'color', value: '#FFFFFF' }
+    setSaveStatus('saving')
+    try {
+      if (templateId) {
+        // Update existing
+        const designData = {
+          version: '1.0',
+          [currentSide]: {
+            elements,
+            background: { type: 'color', value: '#FFFFFF' }
+          }
         }
+        
+        await updateTemplateInDb(parseInt(templateId), {
+          name: templateName,
+          description: templateDescription,
+          width_mm: cardSpecs.width,
+          height_mm: cardSpecs.height,
+          orientation: cardSpecs.orientation,
+          bleed_mm: cardSpecs.bleed,
+          dpi: cardSpecs.dpi,
+          design_data: designData
+        })
+        setSaveStatus('saved')
+        setTimeout(() => setSaveStatus('idle'), 2000)
+      } else {
+        // Show save modal for new template
+        setIsSaveModalOpen(true)
+        setSaveStatus('idle')
       }
-      
-      await updateTemplateInDb(parseInt(templateId), {
-        name: templateName,
-        description: templateDescription,
-        width_mm: cardSpecs.width,
-        height_mm: cardSpecs.height,
-        orientation: cardSpecs.orientation,
-        bleed_mm: cardSpecs.bleed,
-        dpi: cardSpecs.dpi,
-        design_data: designData
-      })
-    } else {
-      // Show save modal for new template
-      setIsSaveModalOpen(true)
+    } catch (err) {
+      console.error('Save failed:', err)
+      setSaveStatus('idle')
     }
   }
   
@@ -235,19 +275,22 @@ const Designer = () => {
     navigate(`/designer/${id}`, { replace: true })
   }
   
-  const tools = [
-    { id: 'select', icon: Square, label: 'Select', action: () => setSelectedTool('select') },
-    { id: 'text', icon: Type, label: 'Text', action: () => handleAddElement('text') },
-    { id: 'rect', icon: Square, label: 'Shape', action: () => handleAddElement('rect') },
-    { id: 'image', icon: ImageIcon, label: 'Image', action: () => handleAddElement('image') },
-    { id: 'barcode', icon: Barcode, label: 'Barcode', action: () => handleAddElement('barcode') },
-    { id: 'qrcode', icon: QrCode, label: 'QR Code', action: () => handleAddElement('qrcode') }
-  ]
-  
   if (isLoading) {
     return (
       <div className="h-full flex items-center justify-center bg-dark-400">
         <div className="animate-spin h-8 w-8 border-2 border-primary-500 border-t-transparent rounded-full" />
+      </div>
+    )
+  }
+  
+  if (templateError) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center bg-dark-400 p-6">
+        <p className="text-red-400 text-lg font-semibold mb-2">Error loading template</p>
+        <p className="text-gray-400 text-sm mb-4">{templateError}</p>
+        <Button variant="secondary" onClick={() => navigate('/')}>
+          Back to Dashboard
+        </Button>
       </div>
     )
   }
@@ -284,40 +327,34 @@ const Designer = () => {
           >
             Create Card
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            icon={Save}
-            onClick={handleSave}
-          >
-            Save
-          </Button>
+          {saveStatus === 'saved' ? (
+            <Button
+              variant="success"
+              size="sm"
+              icon={Check}
+              disabled
+            >
+              Saved
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={Save}
+              onClick={handleSave}
+              loading={saveStatus === 'saving'}
+            >
+              Save
+            </Button>
+          )}
         </div>
       </header>
       
       {/* Toolbar */}
-      <Toolbar onSave={handleSave} />
+      <Toolbar />
       
       {/* Main Content */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Left Sidebar - Tools */}
-        <div className="w-14 bg-dark-300 border-r border-gray-800 flex flex-col items-center py-4 gap-2">
-          {tools.map((tool) => (
-            <button
-              key={tool.id}
-              onClick={tool.action}
-              className={`p-3 rounded-lg transition-colors ${
-                selectedTool === tool.id
-                  ? 'bg-primary-600 text-white'
-                  : 'text-gray-400 hover:text-white hover:bg-dark-200'
-              }`}
-              title={tool.label}
-            >
-              <tool.icon className="h-5 w-5" />
-            </button>
-          ))}
-        </div>
-        
         {/* Canvas */}
         <Canvas />
         

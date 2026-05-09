@@ -23,6 +23,7 @@ const api = {
   // Records
   records: {
     create: (data) => ipcRenderer.invoke('records:create', data),
+    getById: (id) => ipcRenderer.invoke('records:getById', id),
     getByTemplate: (templateId) => ipcRenderer.invoke('records:getByTemplate', templateId)
   },
   

@@ -1,21 +1,29 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import useDesignStore from '../../stores/designStore'
-import { mmToPx, pxToMm } from '../../utils/converters'
+import { mmToPx } from '../../utils/converters'
 import { generateExampleValues } from '../../utils/placeholders'
+import JsBarcode from 'jsbarcode'
+import QRCode from 'qrcode'
 
+// SVG-based Canvas with resize handles
 const Canvas = () => {
-  const canvasRef = useRef(null)
-  const fabricCanvasRef = useRef(null)
-  const [fabricLoaded, setFabricLoaded] = useState(false)
-  const [error, setError] = useState(null)
+  const svgRef = useRef(null)
+  const containerRef = useRef(null)
+  const [isDragging, setIsDragging] = useState(false)
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
+  const [isResizing, setIsResizing] = useState(false)
+  const [resizeHandle, setResizeHandle] = useState(null)
+  const [resizeStart, setResizeStart] = useState(null)
+  const [barcodeCache, setBarcodeCache] = useState({})
+  const [qrCache, setQrCache] = useState({})
   
   const {
-    setCanvas,
     cardSpecs,
-    currentSide,
     elements,
     selectedElementIds,
     setSelectedElementIds,
+    updateElement,
+    currentSide,
     showGrid,
     gridSize,
     showChip,
@@ -24,327 +32,609 @@ const Canvas = () => {
     placeholders
   } = useDesignStore()
   
-  const MM_TO_PX = mmToPx(1, cardSpecs.dpi)
+  const MM_TO_PX = mmToPx(1, cardSpecs.dpi || 300)
+  const canvasWidth = cardSpecs.width * MM_TO_PX
+  const canvasHeight = cardSpecs.height * MM_TO_PX
+  const zoom = cardSpecs.zoom || 1
   
-  // Load fabric and initialize canvas
+  const exampleValues = generateExampleValues(placeholders)
+  
+  // Generate real barcodes
   useEffect(() => {
-    let isMounted = true
-    let fabricCanvas = null
-    
-    const initCanvas = async () => {
-      try {
-        // Dynamically import fabric
-        const fabricModule = await import('fabric')
-        const fabric = fabricModule.fabric || fabricModule.default
-        
-        if (!fabric || !isMounted || !canvasRef.current) return
-        
-        const canvasWidth = cardSpecs.width * MM_TO_PX
-        const canvasHeight = cardSpecs.height * MM_TO_PX
-        
-        // Create fabric canvas
-        fabricCanvas = new fabric.Canvas(canvasRef.current, {
-          width: canvasWidth,
-          height: canvasHeight,
-          backgroundColor: '#ffffff',
-          preserveObjectStacking: true,
-          selection: true
-        })
-        
-        fabricCanvasRef.current = fabricCanvas
-        setCanvas(fabricCanvas)
-        setFabricLoaded(true)
-        
-        // Selection events
-        fabricCanvas.on('selection:created', (e) => {
-          const ids = e.selected?.map((obj) => obj.id).filter(Boolean) || []
-          setSelectedElementIds(ids)
-        })
-        
-        fabricCanvas.on('selection:updated', (e) => {
-          const ids = e.selected?.map((obj) => obj.id).filter(Boolean) || []
-          setSelectedElementIds(ids)
-        })
-        
-        fabricCanvas.on('selection:cleared', () => {
-          setSelectedElementIds([])
-        })
-        
-      } catch (err) {
-        console.error('Canvas init error:', err)
-        setError(err.message)
+    const generateBarcodes = async () => {
+      const newBarcodeCache = { ...barcodeCache }
+      const newQrCache = { ...qrCache }
+      
+      for (const element of elements) {
+        if (element.type === 'barcode' && element.content) {
+          try {
+            const canvas = document.createElement('canvas')
+            JsBarcode(canvas, element.content, {
+              format: element.barcodeType || 'CODE128',
+              width: 2,
+              height: 50,
+              displayValue: true,
+              fontSize: 12
+            })
+            newBarcodeCache[element.id] = canvas.toDataURL()
+          } catch (e) {
+            console.error('Barcode generation failed:', e)
+          }
+        } else if (element.type === 'qrcode' && element.content) {
+          try {
+            const dataUrl = await QRCode.toDataURL(element.content, {
+              width: 100,
+              margin: 1
+            })
+            newQrCache[element.id] = dataUrl
+          } catch (e) {
+            console.error('QR generation failed:', e)
+          }
+        }
       }
+      
+      setBarcodeCache(newBarcodeCache)
+      setQrCache(newQrCache)
     }
     
-    initCanvas()
-    
-    return () => {
-      isMounted = false
-      if (fabricCanvas) {
-        fabricCanvas.dispose()
-        fabricCanvasRef.current = null
-      }
+    generateBarcodes()
+  }, [elements])
+  
+  // Get mouse position relative to SVG
+  const getMousePos = useCallback((e) => {
+    if (!svgRef.current) return { x: 0, y: 0 }
+    const rect = svgRef.current.getBoundingClientRect()
+    const scaleX = svgRef.current.viewBox.baseVal.width / rect.width
+    const scaleY = svgRef.current.viewBox.baseVal.height / rect.height
+    return {
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY
     }
   }, [])
   
-  // Update canvas size when specs change
-  useEffect(() => {
-    if (!fabricCanvasRef.current || !fabricLoaded) return
+  // Convert screen pixels to mm
+  const pxToMm = (px) => px / MM_TO_PX
+  
+  // Handle element selection
+  const handleElementClick = useCallback((e, elementId) => {
+    e.stopPropagation()
+    if (e.shiftKey) {
+      // Multi-select
+      if (selectedElementIds.includes(elementId)) {
+        setSelectedElementIds(selectedElementIds.filter(id => id !== elementId))
+      } else {
+        setSelectedElementIds([...selectedElementIds, elementId])
+      }
+    } else {
+      setSelectedElementIds([elementId])
+    }
+  }, [selectedElementIds, setSelectedElementIds])
+  
+  // Handle canvas click (deselect)
+  const handleCanvasClick = useCallback((e) => {
+    if (e.target === svgRef.current) {
+      setSelectedElementIds([])
+    }
+  }, [setSelectedElementIds])
+  
+  // Start dragging
+  const handleMouseDown = useCallback((e, element) => {
+    if (e.button !== 0) return // Only left click
     
-    const canvasWidth = cardSpecs.width * MM_TO_PX
-    const canvasHeight = cardSpecs.height * MM_TO_PX
-    
-    fabricCanvasRef.current.setDimensions({
-      width: canvasWidth,
-      height: canvasHeight
+    const pos = getMousePos(e)
+    setIsDragging(true)
+    setDragOffset({
+      x: pos.x - element.x * MM_TO_PX,
+      y: pos.y - element.y * MM_TO_PX
     })
-    fabricCanvasRef.current.renderAll()
-  }, [cardSpecs.width, cardSpecs.height, cardSpecs.dpi, fabricLoaded])
+    
+    if (!selectedElementIds.includes(element.id)) {
+      if (e.shiftKey) {
+        setSelectedElementIds([...selectedElementIds, element.id])
+      } else {
+        setSelectedElementIds([element.id])
+      }
+    }
+  }, [getMousePos, selectedElementIds, MM_TO_PX])
   
-  // Render elements
+  // Start resizing
+  const handleResizeStart = useCallback((e, element, handle) => {
+    e.stopPropagation()
+    e.preventDefault()
+    
+    const pos = getMousePos(e)
+    setIsResizing(true)
+    setResizeHandle(handle)
+    setResizeStart({
+      x: pos.x,
+      y: pos.y,
+      elementX: element.x * MM_TO_PX,
+      elementY: element.y * MM_TO_PX,
+      elementWidth: (element.width || 20) * MM_TO_PX,
+      elementHeight: (element.height || 20) * MM_TO_PX
+    })
+    
+    if (!selectedElementIds.includes(element.id)) {
+      setSelectedElementIds([element.id])
+    }
+  }, [getMousePos, selectedElementIds])
+  
+  // Handle drag and resize
+  const handleMouseMove = useCallback((e) => {
+    if (!selectedElementIds.length) return
+    
+    const pos = getMousePos(e)
+    const elementId = selectedElementIds[selectedElementIds.length - 1]
+    
+    if (isDragging) {
+      const newX = pxToMm(pos.x - dragOffset.x)
+      const newY = pxToMm(pos.y - dragOffset.y)
+      updateElement(elementId, { x: newX, y: newY })
+    } else if (isResizing && resizeStart) {
+      const deltaX = pos.x - resizeStart.x
+      const deltaY = pos.y - resizeStart.y
+      
+      let newX = resizeStart.elementX / MM_TO_PX
+      let newY = resizeStart.elementY / MM_TO_PX
+      let newWidth = resizeStart.elementWidth / MM_TO_PX
+      let newHeight = resizeStart.elementHeight / MM_TO_PX
+      
+      switch (resizeHandle) {
+        case 'se': // Southeast
+          newWidth = Math.max(5, pxToMm(resizeStart.elementWidth + deltaX))
+          newHeight = Math.max(5, pxToMm(resizeStart.elementHeight + deltaY))
+          break
+        case 'sw': // Southwest
+          newWidth = Math.max(5, pxToMm(resizeStart.elementWidth - deltaX))
+          newHeight = Math.max(5, pxToMm(resizeStart.elementHeight + deltaY))
+          newX = pxToMm(resizeStart.elementX + deltaX)
+          break
+        case 'ne': // Northeast
+          newWidth = Math.max(5, pxToMm(resizeStart.elementWidth + deltaX))
+          newHeight = Math.max(5, pxToMm(resizeStart.elementHeight - deltaY))
+          newY = pxToMm(resizeStart.elementY + deltaY)
+          break
+        case 'nw': // Northwest
+          newWidth = Math.max(5, pxToMm(resizeStart.elementWidth - deltaX))
+          newHeight = Math.max(5, pxToMm(resizeStart.elementHeight - deltaY))
+          newX = pxToMm(resizeStart.elementX + deltaX)
+          newY = pxToMm(resizeStart.elementY + deltaY)
+          break
+        case 'e': // East
+          newWidth = Math.max(5, pxToMm(resizeStart.elementWidth + deltaX))
+          break
+        case 'w': // West
+          newWidth = Math.max(5, pxToMm(resizeStart.elementWidth - deltaX))
+          newX = pxToMm(resizeStart.elementX + deltaX)
+          break
+        case 's': // South
+          newHeight = Math.max(5, pxToMm(resizeStart.elementHeight + deltaY))
+          break
+        case 'n': // North
+          newHeight = Math.max(5, pxToMm(resizeStart.elementHeight - deltaY))
+          newY = pxToMm(resizeStart.elementY + deltaY)
+          break
+      }
+      
+      updateElement(elementId, { x: newX, y: newY, width: newWidth, height: newHeight })
+    }
+  }, [isDragging, isResizing, dragOffset, resizeHandle, resizeStart, selectedElementIds, getMousePos, updateElement])
+  
+  // Stop dragging/resizing
+  const handleMouseUp = useCallback(() => {
+    setIsDragging(false)
+    setIsResizing(false)
+    setResizeHandle(null)
+    setResizeStart(null)
+  }, [])
+  
+  // Add global mouse events
   useEffect(() => {
-    if (!fabricCanvasRef.current || !fabricLoaded) return
-    
-    const fabricCanvas = fabricCanvasRef.current
-    const fabric = fabricCanvas.fabric || window.fabric
-    
-    if (!fabric) return
-    
-    try {
-      // Clear canvas but keep background
-      fabricCanvas.clear()
-      fabricCanvas.setBackgroundColor('#ffffff', () => {})
-      
-      // Add grid
-      if (showGrid) {
-        addGrid(fabricCanvas, cardSpecs, gridSize, MM_TO_PX, fabric)
+    if (isDragging || isResizing) {
+      window.addEventListener('mousemove', handleMouseMove)
+      window.addEventListener('mouseup', handleMouseUp)
+      return () => {
+        window.removeEventListener('mousemove', handleMouseMove)
+        window.removeEventListener('mouseup', handleMouseUp)
       }
-      
-      // Add visual indicators
-      if (currentSide === 'front' && showChip) {
-        addChipIndicator(fabricCanvas, chipPosition, MM_TO_PX, fabric)
-      }
-      
-      if (currentSide === 'back' && showMagstripe) {
-        addMagstripeIndicator(fabricCanvas, cardSpecs, MM_TO_PX, fabric)
-      }
-      
-      // Get example values
-      const exampleValues = generateExampleValues(placeholders)
-      
-      // Render elements
-      elements.forEach((element) => {
-        try {
-          const fabricObj = createFabricObject(element, exampleValues, MM_TO_PX, fabric)
-          if (fabricObj) {
-            fabricCanvas.add(fabricObj)
-          }
-        } catch (err) {
-          console.error('Error rendering element:', element, err)
-        }
-      })
-      
-      // Restore selection
-      if (selectedElementIds.length > 0) {
-        const selectedObjects = fabricCanvas.getObjects().filter((obj) => 
-          selectedElementIds.includes(obj.id)
-        )
-        if (selectedObjects.length > 0) {
-          const selection = new fabric.ActiveSelection(selectedObjects, {
-            canvas: fabricCanvas
-          })
-          fabricCanvas.setActiveObject(selection)
-        }
-      }
-      
-      fabricCanvas.renderAll()
-    } catch (err) {
-      console.error('Render error:', err)
     }
-  }, [elements, selectedElementIds, showGrid, gridSize, showChip, showMagstripe, currentSide, placeholders, fabricLoaded, cardSpecs])
+  }, [isDragging, isResizing, handleMouseMove, handleMouseUp])
   
-  const createFabricObject = (element, exampleValues, scale, fabric) => {
-    const left = element.x * scale
-    const top = element.y * scale
-    const width = (element.width || 20) * scale
-    const height = (element.height || 20) * scale
+  // Render resize handles
+  const renderResizeHandles = (element) => {
+    const x = element.x * MM_TO_PX
+    const y = element.y * MM_TO_PX
+    const width = (element.width || 20) * MM_TO_PX
+    const height = (element.height || 20) * MM_TO_PX
+    const handleSize = 8 // Larger handles for easier grabbing
     
-    const commonProps = {
-      id: element.id,
-      left,
-      top,
-      width,
-      height,
-      angle: element.rotation || 0,
-      selectable: true,
-      hasControls: true,
-      hasBorders: true
-    }
+    const handles = [
+      { pos: 'nw', x: x - handleSize/2, y: y - handleSize/2, cursor: 'nw-resize' },
+      { pos: 'ne', x: x + width - handleSize/2, y: y - handleSize/2, cursor: 'ne-resize' },
+      { pos: 'sw', x: x - handleSize/2, y: y + height - handleSize/2, cursor: 'sw-resize' },
+      { pos: 'se', x: x + width - handleSize/2, y: y + height - handleSize/2, cursor: 'se-resize' },
+      { pos: 'n', x: x + width/2 - handleSize/2, y: y - handleSize/2, cursor: 'n-resize' },
+      { pos: 's', x: x + width/2 - handleSize/2, y: y + height - handleSize/2, cursor: 's-resize' },
+      { pos: 'e', x: x + width - handleSize/2, y: y + height/2 - handleSize/2, cursor: 'e-resize' },
+      { pos: 'w', x: x - handleSize/2, y: y + height/2 - handleSize/2, cursor: 'w-resize' }
+    ]
     
-    try {
-      switch (element.type) {
-        case 'text': {
-          let content = element.content || 'Text'
-          if (element.placeholder) {
-            const key = element.placeholder.replace(/[{}]/g, '')
-            content = exampleValues[key] || element.exampleValue || element.placeholder
-          }
-          
-          const style = element.style || {}
-          return new fabric.Text(content, {
-            ...commonProps,
-            fontFamily: style.fontFamily || 'Arial',
-            fontSize: (style.fontSize || 12) * 2,
-            fontWeight: style.fontWeight || 'normal',
-            fill: style.color || '#000000',
-            textAlign: style.textAlign || 'left'
-          })
-        }
-        
-        case 'rect':
-        case 'shape': {
-          const style = element.style || {}
-          return new fabric.Rect({
-            ...commonProps,
-            fill: style.fill || '#3b82f6',
-            stroke: style.stroke || 'transparent',
-            strokeWidth: style.strokeWidth || 0,
-            rx: style.borderRadius || 0,
-            ry: style.borderRadius || 0
-          })
-        }
-        
-        case 'image': {
-          return new fabric.Rect({
-            ...commonProps,
-            fill: '#e5e7eb',
-            stroke: '#9ca3af',
-            strokeWidth: 1
-          })
-        }
-        
-        case 'barcode':
-        case 'qrcode': {
-          const rect = new fabric.Rect({
-            ...commonProps,
-            fill: '#ffffff',
-            stroke: '#000000',
-            strokeWidth: 1
-          })
-          
-          const text = new fabric.Text(element.type === 'qrcode' ? '[QR]' : '[BARCODE]', {
-            left: left + width / 2,
-            top: top + height / 2,
-            fontSize: 12,
-            fill: '#000000',
-            originX: 'center',
-            originY: 'center'
-          })
-          
-          return new fabric.Group([rect, text], {
-            id: element.id,
-            left,
-            top,
-            angle: element.rotation || 0,
-            selectable: true
-          })
-        }
-        
-        default:
-          return null
-      }
-    } catch (err) {
-      console.error('Create object error:', err)
-      return null
-    }
-  }
-  
-  const addGrid = (fabricCanvas, specs, gridMm, scale, fabric) => {
-    const gridSizePx = gridMm * scale
-    const width = specs.width * scale
-    const height = specs.height * scale
-    
-    for (let x = 0; x <= width; x += gridSizePx) {
-      fabricCanvas.add(new fabric.Line([x, 0, x, height], {
-        stroke: 'rgba(0,0,0,0.05)',
-        selectable: false,
-        evented: false
-      }))
-    }
-    
-    for (let y = 0; y <= height; y += gridSizePx) {
-      fabricCanvas.add(new fabric.Line([0, y, width, y], {
-        stroke: 'rgba(0,0,0,0.05)',
-        selectable: false,
-        evented: false
-      }))
-    }
-  }
-  
-  const addChipIndicator = (fabricCanvas, position, scale, fabric) => {
-    const positions = {
-      'top-left': { x: 5, y: 5 },
-      'top-right': { x: 69, y: 5 },
-      'bottom-left': { x: 5, y: 39 },
-      'bottom-right': { x: 69, y: 39 }
-    }
-    
-    const pos = positions[position] || positions['top-left']
-    const chipWidth = 12 * scale
-    const chipHeight = 10 * scale
-    
-    fabricCanvas.add(new fabric.Rect({
-      left: pos.x * scale,
-      top: pos.y * scale,
-      width: chipWidth,
-      height: chipHeight,
-      fill: 'rgba(212, 175, 55, 0.3)',
-      stroke: 'rgba(212, 175, 55, 0.6)',
-      strokeWidth: 1,
-      selectable: false,
-      evented: false,
-      rx: 2,
-      ry: 2
-    }))
-  }
-  
-  const addMagstripeIndicator = (fabricCanvas, specs, scale, fabric) => {
-    const stripeHeight = 10 * scale
-    
-    fabricCanvas.add(new fabric.Rect({
-      left: 0,
-      top: 5 * scale,
-      width: specs.width * scale,
-      height: stripeHeight,
-      fill: 'rgba(26, 26, 26, 0.3)',
-      stroke: 'rgba(26, 26, 26, 0.5)',
-      strokeWidth: 1,
-      selectable: false,
-      evented: false
-    }))
-  }
-  
-  const displayWidth = cardSpecs.width * MM_TO_PX * cardSpecs.zoom
-  const displayHeight = cardSpecs.height * MM_TO_PX * cardSpecs.zoom
-  
-  if (error) {
     return (
-      <div className="flex-1 flex items-center justify-center bg-dark-300">
-        <div className="text-red-400 text-center">
-          <p>Error loading canvas: {error}</p>
-          <button 
-            onClick={() => window.location.reload()}
-            className="mt-4 px-4 py-2 bg-primary-600 rounded text-white"
-          >
-            Reload
-          </button>
-        </div>
-      </div>
+      <g className="resize-handles">
+        {handles.map(handle => (
+          <g key={handle.pos}>
+            {/* Invisible larger hit area */}
+            <rect
+              x={handle.x - 4}
+              y={handle.y - 4}
+              width={handleSize + 8}
+              height={handleSize + 8}
+              fill="transparent"
+              style={{ cursor: handle.cursor }}
+              onMouseDown={(e) => handleResizeStart(e, element, handle.pos)}
+            />
+            {/* Visible handle */}
+            <rect
+              x={handle.x}
+              y={handle.y}
+              width={handleSize}
+              height={handleSize}
+              fill="#3b82f6"
+              stroke="#ffffff"
+              strokeWidth="2"
+              rx="2"
+              style={{ 
+                cursor: handle.cursor,
+                pointerEvents: 'none' // Let the hit area handle events
+              }}
+            />
+          </g>
+        ))}
+      </g>
     )
   }
   
+  // Render text element
+  const renderText = (element) => {
+    const isSelected = selectedElementIds.includes(element.id)
+    let content = element.content || ''
+    
+    // Replace placeholder with example value
+    if (element.placeholder) {
+      const key = element.placeholder.replace(/[{}]/g, '')
+      content = exampleValues[key] || element.exampleValue || element.placeholder
+    }
+    
+    const style = element.style || {}
+    const x = element.x * MM_TO_PX
+    const y = element.y * MM_TO_PX
+    const width = (element.width || 40) * MM_TO_PX
+    const height = (element.height || 8) * MM_TO_PX
+    const fontSize = (style.fontSize || 12) * MM_TO_PX * 0.5
+    
+    return (
+      <g key={element.id}>
+        {isSelected && (
+          <g>
+            <rect
+              x={x - 2}
+              y={y - 2}
+              width={width + 4}
+              height={height + 4}
+              fill="none"
+              stroke="#3b82f6"
+              strokeWidth="2"
+              strokeDasharray="4"
+            />
+            {renderResizeHandles(element)}
+          </g>
+        )}
+        <text
+          x={x}
+          y={y + fontSize}
+          fontFamily={style.fontFamily || 'Arial, sans-serif'}
+          fontSize={fontSize}
+          fontWeight={style.fontWeight || 'normal'}
+          fill={style.color || '#000000'}
+          textAnchor={style.textAlign === 'center' ? 'middle' : style.textAlign === 'right' ? 'end' : 'start'}
+          style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
+          onMouseDown={(e) => handleMouseDown(e, element)}
+          onClick={(e) => handleElementClick(e, element.id)}
+        >
+          {content}
+        </text>
+      </g>
+    )
+  }
+  
+  // Render rectangle/shape element
+  const renderRect = (element) => {
+    const isSelected = selectedElementIds.includes(element.id)
+    const style = element.style || {}
+    const x = element.x * MM_TO_PX
+    const y = element.y * MM_TO_PX
+    const width = (element.width || 20) * MM_TO_PX
+    const height = (element.height || 20) * MM_TO_PX
+    const rx = (style.borderRadius || 0) * MM_TO_PX
+    
+    return (
+      <g key={element.id}>
+        {isSelected && (
+          <g>
+            <rect
+              x={x - 2}
+              y={y - 2}
+              width={width + 4}
+              height={height + 4}
+              fill="none"
+              stroke="#3b82f6"
+              strokeWidth="2"
+              strokeDasharray="4"
+            />
+            {renderResizeHandles(element)}
+          </g>
+        )}
+        <rect
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          fill={style.fill || '#3b82f6'}
+          stroke={style.stroke || 'transparent'}
+          strokeWidth={(style.strokeWidth || 0) * MM_TO_PX}
+          rx={rx}
+          ry={rx}
+          style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
+          onMouseDown={(e) => handleMouseDown(e, element)}
+          onClick={(e) => handleElementClick(e, element.id)}
+        />
+      </g>
+    )
+  }
+  
+  // Render image placeholder
+  const renderImage = (element) => {
+    const isSelected = selectedElementIds.includes(element.id)
+    const style = element.style || {}
+    const x = element.x * MM_TO_PX
+    const y = element.y * MM_TO_PX
+    const width = (element.width || 20) * MM_TO_PX
+    const height = (element.height || 25) * MM_TO_PX
+    const rx = (style.borderRadius || 0) * MM_TO_PX
+    
+    return (
+      <g key={element.id}>
+        {isSelected && (
+          <g>
+            <rect
+              x={x - 2}
+              y={y - 2}
+              width={width + 4}
+              height={height + 4}
+              fill="none"
+              stroke="#3b82f6"
+              strokeWidth="2"
+              strokeDasharray="4"
+            />
+            {renderResizeHandles(element)}
+          </g>
+        )}
+        <rect
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          fill="#e5e7eb"
+          stroke="#9ca3af"
+          strokeWidth="1"
+          rx={rx}
+          ry={rx}
+          style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
+          onMouseDown={(e) => handleMouseDown(e, element)}
+          onClick={(e) => handleElementClick(e, element.id)}
+        />
+        <text
+          x={x + width / 2}
+          y={y + height / 2}
+          fontFamily="Arial, sans-serif"
+          fontSize={3 * MM_TO_PX}
+          fill="#6b7280"
+          textAnchor="middle"
+          dominantBaseline="middle"
+          style={{ pointerEvents: 'none' }}
+        >
+          Image
+        </text>
+      </g>
+    )
+  }
+  
+  // Render barcode/QR code with real generated images
+  const renderBarcode = (element) => {
+    const isSelected = selectedElementIds.includes(element.id)
+    const x = element.x * MM_TO_PX
+    const y = element.y * MM_TO_PX
+    const width = (element.width || 35) * MM_TO_PX
+    const height = (element.height || 10) * MM_TO_PX
+    const isQR = element.type === 'qrcode'
+    
+    const imageData = isQR ? qrCache[element.id] : barcodeCache[element.id]
+    
+    return (
+      <g key={element.id}>
+        {isSelected && (
+          <g>
+            <rect
+              x={x - 2}
+              y={y - 2}
+              width={width + 4}
+              height={height + 4}
+              fill="none"
+              stroke="#3b82f6"
+              strokeWidth="2"
+              strokeDasharray="4"
+            />
+            {renderResizeHandles(element)}
+          </g>
+        )}
+        <rect
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          fill="#ffffff"
+          stroke="#e5e7eb"
+          strokeWidth="1"
+          style={{ cursor: isDragging ? 'grabbing' : 'grab' }}
+          onMouseDown={(e) => handleMouseDown(e, element)}
+          onClick={(e) => handleElementClick(e, element.id)}
+        />
+        {imageData ? (
+          <image
+            x={x + 1}
+            y={y + 1}
+            width={width - 2}
+            height={height - 2}
+            href={imageData}
+            preserveAspectRatio="xMidYMid meet"
+            style={{ pointerEvents: 'none' }}
+          />
+        ) : (
+          <text
+            x={x + width / 2}
+            y={y + height / 2}
+            fontFamily="Arial, sans-serif"
+            fontSize={2 * MM_TO_PX}
+            fill="#9ca3af"
+            textAnchor="middle"
+            dominantBaseline="middle"
+            style={{ pointerEvents: 'none' }}
+          >
+            {isQR ? 'QR Code' : 'Barcode'}
+          </text>
+        )}
+      </g>
+    )
+  }
+  
+  // Render grid
+  const renderGrid = () => {
+    if (!showGrid) return null
+    
+    const gridSizePx = gridSize * MM_TO_PX
+    const lines = []
+    
+    // Vertical lines
+    for (let x = 0; x <= canvasWidth; x += gridSizePx) {
+      lines.push(
+        <line
+          key={`v-${x}`}
+          x1={x}
+          y1={0}
+          x2={x}
+          y2={canvasHeight}
+          stroke="rgba(0,0,0,0.05)"
+          strokeWidth="1"
+        />
+      )
+    }
+    
+    // Horizontal lines
+    for (let y = 0; y <= canvasHeight; y += gridSizePx) {
+      lines.push(
+        <line
+          key={`h-${y}`}
+          x1={0}
+          y1={y}
+          x2={canvasWidth}
+          y2={y}
+          stroke="rgba(0,0,0,0.05)"
+          strokeWidth="1"
+        />
+      )
+    }
+    
+    return <g>{lines}</g>
+  }
+  
+  // Render chip indicator
+  const renderChip = () => {
+    if (!showChip || currentSide !== 'front') return null
+    
+    const positions = {
+      'top-left': { x: 5, y: 5 },
+      'top-right': { x: cardSpecs.width - 17, y: 5 },
+      'bottom-left': { x: 5, y: cardSpecs.height - 15 },
+      'bottom-right': { x: cardSpecs.width - 17, y: cardSpecs.height - 15 }
+    }
+    
+    const pos = positions[chipPosition] || positions['top-left']
+    const chipWidth = 12 * MM_TO_PX
+    const chipHeight = 10 * MM_TO_PX
+    const x = pos.x * MM_TO_PX
+    const y = pos.y * MM_TO_PX
+    
+    return (
+      <rect
+        x={x}
+        y={y}
+        width={chipWidth}
+        height={chipHeight}
+        fill="rgba(212, 175, 55, 0.3)"
+        stroke="rgba(212, 175, 55, 0.6)"
+        strokeWidth="1"
+        rx={2}
+        ry={2}
+        style={{ pointerEvents: 'none' }}
+      />
+    )
+  }
+  
+  // Render magstripe indicator
+  const renderMagstripe = () => {
+    if (!showMagstripe || currentSide !== 'back') return null
+    
+    const stripeHeight = 10 * MM_TO_PX
+    const y = 5 * MM_TO_PX
+    
+    return (
+      <rect
+        x={0}
+        y={y}
+        width={canvasWidth}
+        height={stripeHeight}
+        fill="rgba(26, 26, 26, 0.3)"
+        stroke="rgba(26, 26, 26, 0.5)"
+        strokeWidth="1"
+        style={{ pointerEvents: 'none' }}
+      />
+    )
+  }
+  
+  // Render element based on type
+  const renderElement = (element) => {
+    switch (element.type) {
+      case 'text':
+        return renderText(element)
+      case 'rect':
+      case 'shape':
+        return renderRect(element)
+      case 'image':
+        return renderImage(element)
+      case 'barcode':
+      case 'qrcode':
+        return renderBarcode(element)
+      default:
+        return null
+    }
+  }
+  
   return (
-    <div className="flex-1 flex items-center justify-center bg-dark-300 overflow-hidden relative">
+    <div 
+      ref={containerRef}
+      className="flex-1 flex items-center justify-center bg-dark-300 overflow-hidden relative"
+      style={{ userSelect: 'none' }}
+    >
       {/* Rulers */}
       <div className="absolute top-0 left-8 right-0 h-8 bg-dark-200 border-b border-gray-700 flex items-center">
         <span className="text-xs text-gray-500 px-2">mm</span>
@@ -353,27 +643,65 @@ const Canvas = () => {
         <span className="text-xs text-gray-500 px-2 absolute top-2 -rotate-90">mm</span>
       </div>
       
-      {/* Canvas */}
+      {/* Canvas Container */}
       <div 
-        className="relative bg-white shadow-2xl"
+        className="relative bg-white shadow-2xl overflow-hidden"
         style={{
-          width: displayWidth,
-          height: displayHeight,
-          transform: `scale(${cardSpecs.zoom})`,
-          transformOrigin: 'center center'
+          width: canvasWidth * zoom,
+          height: canvasHeight * zoom,
+          marginTop: '32px',
+          marginLeft: '32px'
         }}
       >
-        <canvas ref={canvasRef} />
+        <svg
+          ref={svgRef}
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
+          style={{ 
+            display: 'block',
+            cursor: isDragging ? 'grabbing' : isResizing ? 'crosshair' : 'default'
+          }}
+          onClick={handleCanvasClick}
+        >
+          {/* Define clip path to keep elements inside card */}
+          <defs>
+            <clipPath id="card-clip">
+              <rect x={0} y={0} width={canvasWidth} height={canvasHeight} />
+            </clipPath>
+          </defs>
+          
+          {/* White background */}
+          <rect
+            x={0}
+            y={0}
+            width={canvasWidth}
+            height={canvasHeight}
+            fill="#ffffff"
+          />
+          
+          {/* Grid */}
+          {renderGrid()}
+          
+          {/* Visual indicators */}
+          {renderChip()}
+          {renderMagstripe()}
+          
+          {/* Elements - clipped to card boundaries */}
+          <g clipPath="url(#card-clip)">
+            {elements.map(renderElement)}
+          </g>
+        </svg>
       </div>
       
-      {!fabricLoaded && (
-        <div className="absolute inset-0 flex items-center justify-center bg-dark-300/80 z-10">
-          <div className="text-center">
-            <div className="animate-spin h-8 w-8 border-2 border-primary-500 border-t-transparent rounded-full mx-auto mb-2" />
-            <p className="text-gray-400">Loading canvas...</p>
-          </div>
-        </div>
-      )}
+      {/* Info panel */}
+      <div className="absolute bottom-4 left-4 bg-dark-200/90 px-3 py-2 rounded text-xs text-gray-400">
+        {selectedElementIds.length > 0 ? (
+          <span>{selectedElementIds.length} element{selectedElementIds.length > 1 ? 's' : ''} selected • Drag to move • Drag handles to resize</span>
+        ) : (
+          <span>Click to select • Drag to move • Drag handles to resize</span>
+        )}
+      </div>
     </div>
   )
 }
